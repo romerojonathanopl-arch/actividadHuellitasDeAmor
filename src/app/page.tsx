@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import { hasSupabaseEnv, supabase } from "@/lib/supabase";
 
 type Producto = {
   id: number;
@@ -9,13 +10,56 @@ type Producto = {
   precio: number;
 };
 
+const STORAGE_KEY = "huellitas_productos";
+
 export default function Home() {
   const [nombre, setNombre] = useState("");
   const [descripcion, setDescripcion] = useState("");
   const [precio, setPrecio] = useState("");
   const [productos, setProductos] = useState<Producto[]>([]);
+  const [mensaje, setMensaje] = useState("");
 
-  const agregarProducto = (event: FormEvent<HTMLFormElement>) => {
+  useEffect(() => {
+    const obtenerProductos = async () => {
+      if (!supabase) {
+        let productosLocales: Producto[] = [];
+        const local = localStorage.getItem(STORAGE_KEY);
+        if (local) {
+          try {
+            productosLocales = JSON.parse(local) as Producto[];
+          } catch {
+            productosLocales = [];
+          }
+        }
+        setProductos(productosLocales);
+        setMensaje("Modo local activo. Configura Supabase en .env.local para sincronizar en la nube.");
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("productos")
+        .select("id,nombre,descripcion,precio")
+        .order("id", { ascending: false });
+
+      if (error) {
+        setMensaje("No fue posible leer productos desde Supabase.");
+        return;
+      }
+
+      setProductos(data as Producto[]);
+      setMensaje("Conectado a Supabase.");
+    };
+
+    void obtenerProductos();
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(productos));
+    }
+  }, [productos]);
+
+  const agregarProducto = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const precioNumerico = Number(precio);
@@ -23,17 +67,41 @@ export default function Home() {
       return;
     }
 
-    const nuevoProducto: Producto = {
-      id: Date.now(),
-      nombre: nombre.trim(),
-      descripcion: descripcion.trim(),
-      precio: precioNumerico,
-    };
+    if (!supabase) {
+      const nuevoProducto: Producto = {
+        id: Date.now(),
+        nombre: nombre.trim(),
+        descripcion: descripcion.trim(),
+        precio: precioNumerico,
+      };
+      setProductos((anterior) => [nuevoProducto, ...anterior]);
+      setNombre("");
+      setDescripcion("");
+      setPrecio("");
+      setMensaje("Producto guardado en almacenamiento local.");
+      return;
+    }
 
-    setProductos((anterior) => [nuevoProducto, ...anterior]);
+    const { data, error } = await supabase
+      .from("productos")
+      .insert({
+        nombre: nombre.trim(),
+        descripcion: descripcion.trim(),
+        precio: precioNumerico,
+      })
+      .select("id,nombre,descripcion,precio")
+      .single();
+
+    if (error || !data) {
+      setMensaje("No fue posible guardar el producto en Supabase.");
+      return;
+    }
+
+    setProductos((anterior) => [data as Producto, ...anterior]);
     setNombre("");
     setDescripcion("");
     setPrecio("");
+    setMensaje("Producto guardado correctamente en Supabase.");
   };
 
   return (
@@ -42,6 +110,9 @@ export default function Home() {
         <header className="border-b border-emerald-200/80 px-6 py-5">
           <h1 className="text-2xl font-bold md:text-3xl">Alta de productos</h1>
           <p className="mt-1 text-sm text-emerald-800">Registra productos y visualiza los que ya fueron capturados.</p>
+          <p className="mt-2 rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+            {hasSupabaseEnv ? mensaje || "Intentando conectar con Supabase..." : mensaje || "Modo local activo."}
+          </p>
         </header>
 
         <main className="grid flex-1 gap-5 p-5 md:grid-cols-2">
